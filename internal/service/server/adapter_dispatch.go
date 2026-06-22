@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"moonbridge/internal/config"
@@ -56,6 +57,15 @@ func (s *Server) handleWithAdapters(
 	route *provider.ResolvedRoute,
 ) {
 	ctx := r.Context()
+
+	// 透传客户端 API Key 到上游 Anthropic 客户端
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		key := strings.TrimPrefix(auth, "Bearer ")
+		ctx = anthropic.WithRequestAuth(ctx, key)
+	} else if auth := r.Header.Get("X-Api-Key"); auth != "" {
+		ctx = anthropic.WithRequestAuth(ctx, auth)
+	}
+
 	log := slog.Default().With("model", openAIReq.Model, "path", "adapter")
 	pm := s.activeProviderManager()
 

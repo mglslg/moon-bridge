@@ -194,6 +194,18 @@ func (client *Client) ProbeWebSearch(ctx context.Context, model string) (bool, e
 	}
 }
 
+// ctxAuthKey is the context key for per-request API key override.
+// Set via WithRequestAuth in the dispatch layer to forward client credentials.
+type ctxAuthKeyType struct{}
+
+var ctxAuthKey ctxAuthKeyType
+
+// WithRequestAuth returns a context that instructs the Anthropic client to
+// use the given API key instead of the provider-configured default.
+func WithRequestAuth(ctx context.Context, apiKey string) context.Context {
+	return context.WithValue(ctx, ctxAuthKey, apiKey)
+}
+
 func (client *Client) newRequest(ctx context.Context, messageRequest MessageRequest) (*http.Request, error) {
 	data, err := json.Marshal(messageRequest)
 	if err != nil {
@@ -204,8 +216,12 @@ func (client *Client) newRequest(ctx context.Context, messageRequest MessageRequ
 	if err != nil {
 		return nil, err
 	}
+	apiKey := client.apiKey
+	if override, ok := ctx.Value(ctxAuthKey).(string); ok && override != "" {
+		apiKey = override
+	}
 	httpRequest.Header.Set("content-type", "application/json")
-	httpRequest.Header.Set("x-api-key", client.apiKey)
+	httpRequest.Header.Set("x-api-key", apiKey)
 	if client.version != "" {
 		httpRequest.Header.Set("anthropic-version", client.version)
 	}

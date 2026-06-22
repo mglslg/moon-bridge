@@ -109,6 +109,10 @@ func (server *ResponseServer) serveProxy(writer http.ResponseWriter, request *ht
 }
 
 func (server *ResponseServer) overrideAuth(headers http.Header) {
+	// 透传客户端 key：如果请求已带 Authorization，原样转发给上游 LiteLLM
+	if headers.Get("Authorization") != "" {
+		return
+	}
 	if server.apiKey == "" {
 		return
 	}

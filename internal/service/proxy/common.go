@@ -89,7 +89,7 @@ func isUpstreamManagedHeader(key string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(key))
 	normalized = strings.ReplaceAll(normalized, "_", "-")
 	switch normalized {
-	case "authorization", "proxy-authorization", "x-api-key", "api-key", "apikey", "anthropic-api-key", "openai-api-key":
+	case "proxy-authorization":
 		return true
 	default:
 		return false

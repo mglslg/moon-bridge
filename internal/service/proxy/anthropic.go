@@ -112,6 +112,13 @@ func (server *AnthropicServer) serveProxy(writer http.ResponseWriter, request *h
 }
 
 func (server *AnthropicServer) overrideAuth(headers http.Header) {
+	// 透传客户端 key：如果请求已带 Authorization 或 X-Api-Key，原样转发给上游 LiteLLM
+	if headers.Get("Authorization") != "" || headers.Get("X-Api-Key") != "" {
+		if server.version != "" {
+			headers.Set("Anthropic-Version", server.version)
+		}
+		return
+	}
 	headers.Del("Authorization")
 	if server.apiKey != "" {
 		headers.Set("X-Api-Key", server.apiKey)
