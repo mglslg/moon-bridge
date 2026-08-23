@@ -8,6 +8,7 @@ import (
 	"moonbridge/internal/extension/plugin"
 	"moonbridge/internal/format"
 	"moonbridge/internal/protocol/anthropic"
+	"moonbridge/internal/protocol/chat"
 	openai "moonbridge/internal/protocol/openai"
 	"moonbridge/internal/service/provider"
 	"moonbridge/internal/service/stats"
@@ -78,7 +79,7 @@ func TestComputeCostWithProviderPricingNilStats(t *testing.T) {
 	}
 }
 
-func TestPrependCachedThinkingSkipsAssistantTextAndFallsBackForToolUse(t *testing.T) {
+func TestPrependCachedThinkingFallsBackForAssistantTextAndToolUse(t *testing.T) {
 	sess := session.New()
 	state := deepseekv4.NewState()
 	sess.InitExtensions(map[string]any{
@@ -104,8 +105,17 @@ func TestPrependCachedThinkingSkipsAssistantTextAndFallsBackForToolUse(t *testin
 
 	prependCachedThinking(req, sess)
 
-	if len(req.Messages[0].Content) != 1 || req.Messages[0].Content[0].Type != "text" {
-		t.Fatalf("assistant text message should remain unchanged, got %+v", req.Messages[0].Content)
+	// DeepSeek thinking mode requires a thinking block on every assistant
+	// message — plain-text ones included, or the upstream rejects the whole
+	// conversation on the next turn.
+	if len(req.Messages[0].Content) != 2 {
+		t.Fatalf("assistant text message should receive fallback thinking block, got %+v", req.Messages[0].Content)
+	}
+	if req.Messages[0].Content[0].Type != "thinking" {
+		t.Fatalf("first block of assistant text message should be thinking fallback, got %+v", req.Messages[0].Content[0])
+	}
+	if req.Messages[0].Content[1].Type != "text" || req.Messages[0].Content[1].Text != "plain assistant text" {
+		t.Fatalf("original text block misplaced after fallback prepend, got %+v", req.Messages[0].Content)
 	}
 
 	if len(req.Messages[1].Content) < 2 {
@@ -348,5 +358,71 @@ func TestRememberStreamResponseContentCachesDeepSeekThinkingForLaterReplay(t *te
 	head := req.Messages[0].Content[0]
 	if head.Type != "thinking" || head.Thinking != "trace stream reasoning" || head.Signature != "sig-trace-stream" {
 		t.Fatalf("prepended stream-response thinking block mismatch, got %+v", head)
+	}
+}
+
+// TestPrependCachedThinkingReplaysToolHistoryWithAssistantText reproduces the
+// shape that broke production (91, 2026-08-23): a tool round followed by a
+// plain-text assistant message. The plain-text message used to go upstream
+// bare, and DeepSeek rejected the whole conversation with
+// "content[].thinking in the thinking mode must be passed back".
+func TestPrependCachedThinkingReplaysToolHistoryWithAssistantText(t *testing.T) {
+	sess := session.New()
+	state := deepseekv4.NewState()
+	state.RememberForToolCalls(
+		[]string{"call-1"},
+		format.CoreContentBlock{
+			Type:               "reasoning",
+			ReasoningText:      "cached reasoning",
+			ReasoningSignature: "sig-1",
+		},
+	)
+	sess.InitExtensions(map[string]any{"deepseek_v4": state})
+
+	req := &anthropic.MessageRequest{
+		Messages: []anthropic.Message{
+			{Role: "user", Content: []anthropic.ContentBlock{{Type: "text", Text: "查一下公司资料"}}},
+			{Role: "assistant", Content: []anthropic.ContentBlock{
+				{Type: "tool_use", ID: "call-1", Name: "company_search", Input: json.RawMessage(`{}`)},
+			}},
+			{Role: "user", Content: []anthropic.ContentBlock{{Type: "tool_result", ToolUseID: "call-1"}}},
+			{Role: "assistant", Content: []anthropic.ContentBlock{{Type: "text", Text: "查到了"}}},
+			{Role: "user", Content: []anthropic.ContentBlock{{Type: "text", Text: "再查一家"}}},
+		},
+	}
+
+	prependCachedThinking(req, sess)
+
+	for i, msg := range req.Messages {
+		if msg.Role != "assistant" {
+			continue
+		}
+		if !hasThinkingBlock(msg.Content) {
+			t.Fatalf("assistant message %d went upstream without a thinking block: %+v", i, msg.Content)
+		}
+	}
+	if req.Messages[1].Content[0].Thinking != "cached reasoning" {
+		t.Fatalf("tool_use message should replay the cached thinking, got %+v", req.Messages[1].Content[0])
+	}
+}
+
+// TestPrependCachedReasoningForChatCoversAssistantText is the Chat-protocol
+// counterpart: reasoning_content must be emitted on plain-text assistant
+// messages too, not only on tool-call ones.
+func TestPrependCachedReasoningForChatCoversAssistantText(t *testing.T) {
+	sess := session.New()
+	sess.InitExtensions(map[string]any{"deepseek_v4": deepseekv4.NewState()})
+
+	req := &chat.ChatRequest{
+		Messages: []chat.ChatMessage{
+			{Role: "user", Content: "查一下公司资料"},
+			{Role: "assistant", Content: "查到了"},
+		},
+	}
+
+	prependCachedReasoningForChat(req, sess)
+
+	if !req.Messages[1].EmitEmptyReasoningContent {
+		t.Fatalf("plain-text assistant message should emit empty reasoning_content, got %+v", req.Messages[1])
 	}
 }

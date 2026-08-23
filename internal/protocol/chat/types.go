@@ -42,7 +42,8 @@ type ChatMessage struct {
 	ReasoningContent string `json:"reasoning_content,omitempty"`
 	// EmitEmptyReasoningContent forces JSON serialization of reasoning_content
 	// as an explicit empty string when ReasoningContent == "". This is used by
-	// DeepSeek fallback replay for assistant tool-call messages.
+	// DeepSeek fallback replay, which needs the field present on every
+	// assistant message — tool-call and plain-text alike.
 	EmitEmptyReasoningContent bool `json:"-"`
 }
 

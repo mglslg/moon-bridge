@@ -2584,17 +2584,12 @@ func prependCachedThinking(upstreamReq *anthropic.MessageRequest, sess *session.
 		if msg.Role != "assistant" || len(msg.Content) == 0 {
 			continue
 		}
-		// Only tool-call assistant messages require thinking replay fallback.
-		hasToolUse := false
-		for _, block := range msg.Content {
-			if block.Type == "tool_use" {
-				hasToolUse = true
-				break
-			}
-		}
-		if !hasToolUse {
-			continue
-		}
+		// In thinking mode DeepSeek requires a thinking block on EVERY assistant
+		// message, not just tool-call ones: a plain-text assistant message left
+		// bare makes the upstream reject the whole conversation with
+		// "content[].thinking in the thinking mode must be passed back".
+		// Tool-call messages replay their cached block; plain-text ones fall
+		// through to the empty boundary block below.
 		// Check if the message already has a thinking block.
 		if hasThinkingBlock(msg.Content) {
 			continue
@@ -2686,8 +2681,9 @@ func prependCachedReasoningForChat(chatReq *chat.ChatRequest, sess *session.Sess
 			}
 		}
 		// Fallback: set empty reasoning_content to satisfy DeepSeek's requirement
-		// that the field is present on every assistant message.
-		if msg.ReasoningContent == "" && len(msg.ToolCalls) > 0 {
+		// that the field is present on every assistant message — plain-text
+		// assistant messages included, same as the Anthropic path above.
+		if msg.ReasoningContent == "" {
 			msg.ReasoningContent = ""
 			msg.EmitEmptyReasoningContent = true
 		}
